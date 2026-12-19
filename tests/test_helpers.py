@@ -33,6 +33,40 @@ class HelpersTests(unittest.TestCase):
                     str(Path(tmp) / "media" / "bpss.png"),
                 )
 
+    def test_normalize_ascii_text_passes(self):
+        self.assertEqual(Helpers.normalize_ascii_text(None), "")
+        self.assertEqual(Helpers.normalize_ascii_text(""), "")
+        self.assertEqual(
+            Helpers.normalize_ascii_text("Björk – “Jóga”…"),
+            'Bjork - "Joga"...',
+        )
+        self.assertEqual(
+            Helpers.normalize_ascii_text("Straße 東京 Москва"),
+            "Strasse Dong Jing Moskva",
+        )
+        self.assertEqual(
+            Helpers.normalize_ascii_text("ﬁre Æther naïve Pokémon"),
+            "fire AEther naive Pokemon",
+        )
+        self.assertEqual(
+            Helpers.normalize_ascii_text("ＡＢＣ\u3000１２３"),
+            "ABC 123",
+        )
+        self.assertEqual(
+            Helpers.normalize_ascii_text("zero\u200bwidth\x00control"),
+            "zero width control",
+        )
+        self.assertEqual(
+            Helpers.normalize_ascii_text("emoji 😀 song"),
+            "emoji song",
+        )
+        self.assertEqual(
+            Helpers.normalize_ascii_text("  multiple\t\nspaces  "),
+            "multiple spaces",
+        )
+        converted = Helpers.normalize_ascii_text("Björk 東京 😀 “Test”")
+        self.assertTrue(all(ord(char) < 128 for char in converted))
+
 
 if __name__ == "__main__":
     unittest.main()

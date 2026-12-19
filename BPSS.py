@@ -15,15 +15,17 @@ from PyQt5.QtGui import QBrush, QColor, QIcon, QPixmap, QKeySequence
 from dialogs.Disambiguate import DisambiguateDialog
 from dialogs.Settings import SettingsDialog
 from dialogs.About import AboutDialog
+from dialogs.ImportSong import ImportSongDialog, SongMetadataDialog
 
 from widgets.LockedCell import LockedCellWidget
 from widgets.FileBrowseCell import FileBrowseCellWidget
 from widgets.Progress import ProgressWidget
 
-from Workers import ExportWorker, ResetWorker, WriteWorker, LoadWorker
-from Helpers import col_to_key, resource_path, validate_path_rules, coerce_bool, resolve_soundtrack_source, normalize_zip_member
+from Workers import ExportWorker, ResetWorker, WriteWorker, LoadWorker, ImportWorker
+from Helpers import col_to_key, resource_path, validate_path_rules, coerce_bool, resolve_soundtrack_source, normalize_zip_member, normalize_ascii_text, MAX_FILENAME_LENGTH
 import Platform
 import Processing
+import SongImport
 
 BLANK_ROW = {'strings': {'title': '', 'album': '', 'artist': '', 'stream': ''}, 'source': ''}
 
@@ -680,6 +682,8 @@ class SoundtrackViewer(QMainWindow):
             row_data = self.get_table_row(r)
             source_path = (row_data.get("source", "") or "").strip()
             row_data["source"] = source_path
+            for field in ("title", "album", "artist"):
+                row_data["strings"][field] = normalize_ascii_text(row_data["strings"].get(field, ""))
             
             for key, value in row_data["strings"].items():
                 if value != default["defaults"][key]:
@@ -758,7 +762,16 @@ class SoundtrackViewer(QMainWindow):
         row = changed_item.row()
         col = changed_item.column()
         text = changed_item.text()
-        
+        if col in (1, 2, 3):
+            normalized = normalize_ascii_text(text)
+            if normalized != text:
+                self.table.blockSignals(True)
+                try:
+                    changed_item.setText(normalized)
+                finally:
+                    self.table.blockSignals(False)
+                text = normalized
+
         text_changed = text != getattr(changed_item, "last_text", None)
         changed_item.last_text = text
 
@@ -869,6 +882,11 @@ class SoundtrackViewer(QMainWindow):
         insert_btn.setIcon(QIcon(QPixmap(resource_path("media/plus.png")).scaled(16, 16, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
         insert_btn.clicked.connect(self.insert_song)
 
+        replace_btn = QPushButton("Replace Song from File/Link...")
+        replace_btn.setStyleSheet("text-align: left;")
+        replace_btn.setIcon(self.style().standardIcon(QStyle.SP_DialogOpenButton))
+        replace_btn.clicked.connect(self.replace_song_from_source)
+
         # Horizontal rule separator
         separator = QFrame()
         separator.setFrameShape(QFrame.HLine)
@@ -891,6 +909,7 @@ class SoundtrackViewer(QMainWindow):
         actions_layout.addWidget(move_up_btn)
         actions_layout.addWidget(move_down_btn)
         actions_layout.addWidget(insert_btn)
+        actions_layout.addWidget(replace_btn)
         actions_layout.addWidget(reset_btn)
         actions_layout.addWidget(clear_btn)
         actions_layout.addWidget(separator)
@@ -1381,6 +1400,122 @@ class SoundtrackViewer(QMainWindow):
         self.table.setUpdatesEnabled(True)
         self.table.verticalScrollBar().setValue(scroll)
 
+    def replace_song_from_source(self):
+        print("Replace song from source action triggered")
+        row = self.table.currentRow()
+        if row < 0 or self.table.rowCount() == 0:
+            QMessageBox.warning(
+                self,
+                "No Song Selected",
+                "Select the song you want to replace first.",
+            )
+            return
+
+        title = self.get_cell_text(row, 1)
+        target_label = f"row {row + 1}: {title}" if title else f"row {row + 1}"
+        dialog = ImportSongDialog(target_label, self.get_last_dir(), self)
+        if not dialog.exec_():
+            return
+        source = dialog.value()
+        if not source:
+            return
+
+        if SongImport.is_url(source):
+            self.start_import_source(row, source)
+            return
+
+        try:
+            result = SongImport.resolve_source(source)
+        except Exception as exc:
+            self.show_import_error(exc, default_title="Invalid Source File")
+            return
+        self.review_and_apply_import(row, result)
+
+    def start_import_source(self, row, source):
+        print("Starting song download...")
+        self._import_outcome = None
+        self.thread = QThread()
+        self.worker = ImportWorker(source)
+        self.worker.moveToThread(self.thread)
+
+        self.progress = ProgressWidget("Importing Song...")
+        self.progress.worker_thread = self.thread
+        self.progress.show()
+
+        self.thread.started.connect(self.worker.run)
+        self.worker.progress_changed.connect(self.progress.set_progress)
+        self.worker.completed.connect(
+            lambda result, target_row=row: self._set_import_outcome(target_row, "ok", result)
+        )
+        self.worker.failed.connect(
+            lambda exc, target_row=row: self._set_import_outcome(target_row, "error", exc)
+        )
+        self.worker.cancelled.connect(
+            lambda target_row=row: self._set_import_outcome(target_row, "cancelled", None)
+        )
+        self.worker.finished.connect(self.thread.quit)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.thread.finished.connect(self.progress.close)
+        self.thread.finished.connect(self._handle_import_outcome)
+        self.thread.finished.connect(self.thread.deleteLater)
+        self.thread.start()
+
+    def _set_import_outcome(self, row, kind, payload):
+        self._import_outcome = (row, kind, payload)
+
+    def _handle_import_outcome(self):
+        outcome = getattr(self, "_import_outcome", None)
+        self._import_outcome = None
+        if outcome is None:
+            return
+        row, kind, payload = outcome
+        if kind == "ok":
+            self.review_and_apply_import(row, payload)
+        elif kind == "error":
+            self.show_import_error(payload)
+        elif kind == "cancelled":
+            QMessageBox.information(
+                self,
+                "Import Canceled",
+                "The import was canceled. The selected song was not changed.",
+            )
+
+    def review_and_apply_import(self, row, result):
+        metadata = SongImport.normalize_metadata(result.get("metadata"))
+        source_path = result.get("path", "")
+        dialog = SongMetadataDialog(metadata, source_path, self)
+        if not dialog.exec_():
+            return
+        self.apply_import_result(row, source_path, dialog.metadata())
+
+    def apply_import_result(self, row, source_path, metadata):
+        if row < 0 or row >= self.table.rowCount():
+            return
+        current = self.get_table_row(row)
+        strings = dict(current.get("strings", {}))
+        for field in SongImport.METADATA_FIELDS:
+            strings[field] = normalize_ascii_text(metadata.get(field) or "")
+        self.set_table_row(row, {"strings": strings, "source": source_path}, inner=True)
+        source_widget = self.table.cellWidget(row, 5)
+        if source_widget is not None:
+            source_widget.setText(source_path)
+        self.changes = True
+        self.update_window_title()
+
+    def show_import_error(self, exc, default_title="Import Failed"):
+        if isinstance(exc, OSError):
+            detail, _ = Platform.describe_os_error(exc, "Import")
+            title = "Import Failed"
+        else:
+            detail = str(exc).strip() or "Could not import the selected song."
+            title = default_title
+            lowered = detail.lower()
+            if "yt-dlp is not installed" in lowered or "ffmpeg" in lowered:
+                title = "Import Dependency Missing"
+            elif "playlist" in lowered:
+                title = "Invalid Link"
+        QMessageBox.warning(self, title, detail)
+
     def reset_song(self):
         print("Reset song action triggered")
         row = self.table.currentRow()
@@ -1545,9 +1680,9 @@ class SoundtrackViewer(QMainWindow):
     def set_table_row(self, ind, row, inner=False):
         print("Setting table row " + str(ind))
         strings = row.get("strings", "")
-        title = strings.get("title", "")
-        album = strings.get("album", "")
-        artist = strings.get("artist", "")
+        title = normalize_ascii_text(strings.get("title", ""))
+        album = normalize_ascii_text(strings.get("album", ""))
+        artist = normalize_ascii_text(strings.get("artist", ""))
         stream = strings.get("stream", "")
         
         # Get source and file

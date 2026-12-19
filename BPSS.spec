@@ -1,12 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from PyInstaller.utils.hooks import collect_submodules
+
 
 a = Analysis(
     ['BPSS.py'],
     pathex=[],
     binaries=[],
     datas=[('defaults.json', '.'), ('ffmpeg.exe', '.'), ('media/bpss.png', 'media'), ('media/lock.png', 'media'), ('media/browse.png', 'media'), ('media/plus.png', 'media'), ('media/star.png', 'media')],
-    hiddenimports=[],
+    hiddenimports=collect_submodules('yt_dlp') + collect_submodules('unidecode'),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

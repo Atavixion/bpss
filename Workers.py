@@ -1,5 +1,6 @@
 from PyQt5.QtCore import QObject, QThread, pyqtSignal
 from Processing import load_pointers, write_pointers, reset_files, export_files
+from SongImport import resolve_source, ImportCancelled
 import time
 
 class ResetWorker(QObject):
@@ -86,4 +87,39 @@ class ExportWorker(QObject):
         except Exception as e:
             self.error.emit(e)
         time.sleep(.5)
+        self.finished.emit()
+
+
+class ImportWorker(QObject):
+    progress_changed = pyqtSignal(int, str)
+    completed = pyqtSignal(object)
+    failed = pyqtSignal(Exception)
+    cancelled = pyqtSignal()
+    finished = pyqtSignal()
+
+    def __init__(self, source):
+        super().__init__()
+        self.source = source
+
+    def run(self):
+        def update_progress(val, string):
+            self.progress_changed.emit(val, string)
+
+        def is_cancelled():
+            thread = QThread.currentThread()
+            return thread is not None and thread.isInterruptionRequested()
+
+        result = None
+        try:
+            result = resolve_source(self.source, progress_callback=update_progress, is_cancelled=is_cancelled)
+        except ImportCancelled:
+            self.cancelled.emit()
+        except Exception as e:
+            self.failed.emit(e)
+        else:
+            if is_cancelled():
+                self.cancelled.emit()
+            else:
+                self.completed.emit(result)
+        time.sleep(.2)
         self.finished.emit()

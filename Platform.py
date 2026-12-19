@@ -74,6 +74,10 @@ def soundtracks_dir() -> Path:
     return data_dir() / "soundtracks"
 
 
+def imports_dir() -> Path:
+    return data_dir() / "imports"
+
+
 def settings_path() -> Path:
     return config_dir() / "settings.json"
 

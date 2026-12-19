@@ -85,6 +85,11 @@ Make your desired soundtrack changes in the table, save it to a file, then press
 
 BPSS supports the same formats as sx, which includes .wav, .aiff, and .mp3 (mpga), and maybe others. **.ogg, .flac, and .mp3 (mp4a) are NOT supported.**
 
+To replace a song with a local audio file or a YouTube/YouTube Music link, select its row, open the Actions pane, and click **Replace Song from File/Link...**. BPSS extracts Title, Album, and Artist from the file tags or the link metadata. If any of those fields is missing, BPSS marks it and requires you to fill it in before replacing the song. Downloaded links are converted to MP3 with ffmpeg and saved persistently under the BPSS data directory's `imports/` folder (on Windows, `imports/` in the working directory).
+
+Title, Album, and Artist are automatically normalized to ASCII throughout editing, importing/replacing, saving, and exporting. The conversion uses Unicode normalization, typographic punctuation cleanup, transliteration for accents and non-Latin scripts, and strips any remaining non-ASCII characters.
+
+
 Cells with matching background colors are **synced**, which means they use the same string variable. To edit them separately, first **disambiguate** the cell by telling BPSS which instance of the string each cell is. You can disambiguate locked cells (not in the stream column) too, at the risk of crashing.
 
 ## How to build
@@ -113,7 +118,7 @@ To add or update Python dependencies, edit `pyproject.toml` and run `uv lock`, t
 ### Linux paths and overrides
 
 - Config: `$XDG_CONFIG_HOME/bpss/settings.json`
-- Data/pointer caches/extracted soundtracks: `$XDG_DATA_HOME/bpss`
+- Data/pointer caches/extracted soundtracks/downloaded imports: `$XDG_DATA_HOME/bpss`
 - SX cache, work files, logs, Wine staging: `$XDG_CACHE_HOME/bpss`
 - Wine prefix: `$XDG_DATA_HOME/bpss/wineprefix` or `BPSS_WINEPREFIX`
 - Optional tool overrides: `BPSS_SX_PATH`, `BPSS_YAP_PATH`, `BPSS_FFMPEG_PATH`

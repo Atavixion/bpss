@@ -285,9 +285,9 @@ def check_venv(uv_path: str | None) -> tuple[list[CheckResult], bool]:
         "print('missing=' + ','.join(missing) if missing else 'ok'); "
         "sys.exit(1 if missing else 0)"
     )
-    proc = _run([str(VENV_PYTHON), "-c", probe, "PyQt5", "mutagen"], cwd=BPSS_DIR, timeout=15)
+    proc = _run([str(VENV_PYTHON), "-c", probe, "PyQt5", "mutagen", "yt_dlp", "unidecode"], cwd=BPSS_DIR, timeout=15)
     if proc and proc.returncode == 0:
-        results.append(CheckResult("Python runtime packages", "PASS", "PyQt5, mutagen importable"))
+        results.append(CheckResult("Python runtime packages", "PASS", "PyQt5, mutagen, yt_dlp, unidecode importable"))
     else:
         results.append(
             CheckResult(

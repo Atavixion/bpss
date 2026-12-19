@@ -3,7 +3,10 @@ import sys
 import re
 import errno
 import hashlib
+import unicodedata
 from pathlib import Path
+
+from unidecode import unidecode
 
 import Platform
 
@@ -210,3 +213,98 @@ def col_to_key(col):
             return "stream"
         case 5:
             return "source"
+
+
+_ASCII_PUNCTUATION = str.maketrans(
+    {
+        "\u00a0": " ",
+        "\u2000": " ",
+        "\u2001": " ",
+        "\u2002": " ",
+        "\u2003": " ",
+        "\u2004": " ",
+        "\u2005": " ",
+        "\u2006": " ",
+        "\u2007": " ",
+        "\u2008": " ",
+        "\u2009": " ",
+        "\u200a": " ",
+        "\u202f": " ",
+        "\u205f": " ",
+        "\u3000": " ",
+        "“": '"',
+        "”": '"',
+        "„": '"',
+        "‟": '"',
+        "«": '"',
+        "»": '"',
+        "‘": "'",
+        "’": "'",
+        "‚": "'",
+        "‛": "'",
+        "‐": "-",
+        "‑": "-",
+        "‒": "-",
+        "–": "-",
+        "—": "-",
+        "―": "-",
+        "−": "-",
+        "…": "...",
+        "•": "-",
+        "·": "-",
+        "×": "x",
+        "÷": "/",
+        "™": "TM",
+        "©": "(c)",
+        "®": "(r)",
+        "℠": "(sm)",
+        "№": "No.",
+        "→": "->",
+        "←": "<-",
+        "↔": "<->",
+        "⇒": "=>",
+        "⇐": "<=",
+    }
+)
+
+
+def normalize_ascii_text(text):
+    """Convert text to printable ASCII using multiple normalization passes."""
+    if text is None:
+        return ""
+    value = str(text)
+    if not value:
+        return ""
+
+    # 1. Normalize compatibility forms and compose decomposed characters.
+    value = unicodedata.normalize("NFKC", value)
+
+    # 2. Replace control, invisible, format, and line/paragraph separators.
+    cleaned = []
+    for char in value:
+        category = unicodedata.category(char)
+        if category.startswith("C") or category in ("Zl", "Zp"):
+            cleaned.append(" ")
+        else:
+            cleaned.append(char)
+    value = "".join(cleaned)
+
+    # 3. Normalize common typographic punctuation before transliteration.
+    value = value.translate(_ASCII_PUNCTUATION)
+
+    # 4. Strip combining diacritical marks after compatibility decomposition.
+    value = "".join(
+        char
+        for char in unicodedata.normalize("NFKD", value)
+        if unicodedata.category(char) != "Mn"
+    )
+
+    # 5. Transliterate accents, ligatures, and non-Latin scripts.
+    value = unidecode(value)
+
+    # 6. Strip any residue that remains non-ASCII.
+    value = value.encode("ascii", "ignore").decode("ascii")
+
+    # 7. Remove non-printable ASCII and normalize whitespace.
+    value = "".join(char if 32 <= ord(char) < 127 else " " for char in value)
+    return re.sub(r"\s+", " ", value).strip()

@@ -6,6 +6,8 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "PyQt5==5.15.11",
     "mutagen==1.47.0",
+    "yt-dlp==2026.12.12",
+    "Unidecode==1.4.0",
 ]
 
 [dependency-groups]

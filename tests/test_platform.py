@@ -31,6 +31,7 @@ class PlatformTests(unittest.TestCase):
                 self.assertEqual(Platform.settings_path(), base / "cfg" / "settings.json")
                 self.assertEqual(Platform.pointer_cache_path("abc123"), base / "data" / "abc123.json")
                 self.assertEqual(Platform.soundtracks_dir(), base / "data" / "soundtracks")
+                self.assertEqual(Platform.imports_dir(), base / "data" / "imports")
 
     def test_relative_xdg_values_fall_back_to_home(self):
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "relative", "BPSS_DATA_DIR": ""}, clear=False):
@@ -46,6 +47,7 @@ class PlatformTests(unittest.TestCase):
             self.assertEqual(Platform.cache_dir(), Path("temp"))
             self.assertEqual(Platform.work_dir(), Path("temp"))
             self.assertEqual(Platform.sx_cache_dir(), Path("temp") / "sx_cache")
+            self.assertEqual(Platform.imports_dir(), Path("imports"))
 
     def test_atomic_write_json_replaces_file_without_temp_leftovers(self):
         with tempfile.TemporaryDirectory() as tmp:
