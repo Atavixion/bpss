@@ -319,15 +319,30 @@ class ProcessingSubprocessTests(unittest.TestCase):
                 "missing": {},
             }
             st = {
-                "song1": {"strings": {"title": "New", "stream": "Stream", "artist": "Artist", "album": "Album"}},
+                "song1": {
+                    "strings": {"title": "New", "stream": "Stream", "artist": "Artist", "album": "Album"},
+                    "source": "/tmp/imports/song.mp3",
+                },
                 "missing": {"strings": {"title": "", "stream": "", "artist": "", "album": ""}},
             }
             Processing.update_pointer_cache_after_apply({"game": str(game)}, str(pointers_file), ptrs, st)
             saved = json.loads(pointers_file.read_text(encoding="utf-8"))
             self.assertEqual(saved["song1"]["strings"]["title"], "New")
+            self.assertEqual(saved["song1"]["source"], "/tmp/imports/song.mp3")
             self.assertEqual(saved["song1"]["overrides"], {"title": 100})
             self.assertEqual(saved["missing"], {})
             self.assertTrue(Processing.pointer_cache_matches_game({"game": str(game)}, str(pointers_file)))
+
+            st2 = {
+                "song1": {
+                    "strings": {"title": "Reset", "stream": "Stream", "artist": "Artist", "album": "Album"},
+                    "source": "",
+                }
+            }
+            Processing.update_pointer_cache_after_apply({"game": str(game)}, str(pointers_file), ptrs, st2)
+            saved = json.loads(pointers_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["song1"]["strings"]["title"], "Reset")
+            self.assertNotIn("source", saved["song1"])
 
     def test_conversion_workers_bounds_wine_and_honors_overrides(self):
         streams = [f"STREAM{i}" for i in range(10)]

@@ -324,6 +324,30 @@ class ImportSongUITests(unittest.TestCase):
                 finally:
                     self._close_window(window)
 
+    def test_reopening_restores_source_path_from_pointer_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            imported = base / "data" / "imports" / "song.wav"
+            imported.parent.mkdir(parents=True, exist_ok=True)
+            imported.write_bytes(b"audio")
+            pointer_file = next((base / "data").glob("*.json"))
+            ptrs = json.loads(pointer_file.read_text(encoding="utf-8"))
+            strings = dict(defaults[keys[0]]["defaults"])
+            strings["title"] = "Applied Title"
+            st = {keys[0]: {"strings": strings, "source": str(imported)}}
+            Processing.update_pointer_cache_after_apply(
+                {"game": str(base / "game")}, str(pointer_file), ptrs, st
+            )
+
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    self.assertEqual(window.table.item(0, 1).text(), "Applied Title")
+                    self.assertEqual(window.table.cellWidget(0, 5).text(), str(imported))
+                finally:
+                    self._close_window(window)
+
 
 if __name__ == "__main__":
     unittest.main()

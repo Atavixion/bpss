@@ -381,6 +381,11 @@ def update_pointer_cache_after_apply(settings, pointers_file, ptrs, st):
         ptr_entry = ptrs.get(song)
         if isinstance(ptr_entry, dict) and ptr_entry:
             ptr_entry["strings"] = dict(entry["strings"])
+            source = (entry.get("source") or entry.get("zip") or "").strip()
+            if source:
+                ptr_entry["source"] = source
+            else:
+                ptr_entry.pop("source", None)
             updated = True
     if updated:
         try:

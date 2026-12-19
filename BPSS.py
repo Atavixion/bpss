@@ -423,6 +423,7 @@ class SoundtrackViewer(QMainWindow):
                 album = strings.get("album", "")
                 artist = strings.get("artist", "")
                 stream = strings.get("stream", "")
+                source = str(entry.get("source") or "")
                 
                 # Get override data
                 overrides = entry.get("overrides", {})
@@ -435,7 +436,7 @@ class SoundtrackViewer(QMainWindow):
                 index_item.setTextAlignment(Qt.AlignCenter)
 
                 # Create file browse widget with update hook
-                file_browse_widget = FileBrowseCellWidget("")
+                file_browse_widget = FileBrowseCellWidget(source)
                 file_browse_widget.textChanged.connect(self.handle_source_changed)
                 
                 match self.defaults[key]["type"]:
