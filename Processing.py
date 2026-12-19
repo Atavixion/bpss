@@ -690,10 +690,8 @@ def conversion_workers(settings, stream_names):
             wanted = 0
         if wanted > 0:
             return min(wanted, count)
-    use_wine = (not Platform.is_windows()) and WineTools.looks_like_pe((settings or {}).get("audio", ""))
-    if use_wine:
-        return min(2, count)
-    return min(max(1, (os.cpu_count() or 1) - 2), count)
+    cores = max(1, os.cpu_count() or 1)
+    return min(cores, count)
 
 
 def write_pointers(settings, soundtrack, pointers, set_progress=None):

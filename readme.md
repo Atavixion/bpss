@@ -69,7 +69,7 @@ Wine details:
 
 - The managed prefix defaults to `~/.local/share/bpss/wineprefix` (override with `BPSS_WINEPREFIX`). BPSS initializes it once with `wineboot` under a lock, using `WINEDEBUG=-all` and `WINEDLLOVERRIDES=mscoree,mshtml=`.
 - On Linux, PE `sx.exe` paths are translated with `winepath -w`. If a path has characters or a length that sx/Windows may reject, BPSS stages a short ASCII-safe copy in the XDG work directory and cleans it up afterwards.
-- Parallel Wine conversions default to 2 workers; set `"workers"` in `settings.json` to override, or BPSS serializes duplicate stream names automatically.
+- Parallel conversions use all available CPU cores by default (capped by the number of songs); set `"workers"` in `settings.json` to override, or BPSS serializes duplicate stream names automatically.
 - The Wine prefix is never deleted automatically. If it is corrupt, move it aside for diagnosis and rerun setup.
 
 Before pressing **Apply**, make sure Burnout Paradise is closed. Apply creates `.old` backups before replacing game files, and **Unapply**/**Reset** restore them. Test against a copied game directory first if you want extra safety.
