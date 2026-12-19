@@ -667,6 +667,24 @@ class SoundtrackViewer(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Critical Error", f"Load Error: {e}")
     
+    @staticmethod
+    def unique_archive_basename(filename, used_names):
+        base, ext = os.path.splitext(os.path.basename(filename))
+        max_initial_base = max(1, MAX_FILENAME_LENGTH - len(ext))
+        base = base[:max_initial_base].rstrip(" .") or "song"[:max_initial_base]
+        candidate = f"{base}{ext}"
+        counter = 2
+        while candidate.casefold() in used_names:
+            suffix = f" ({counter})"
+            max_base = MAX_FILENAME_LENGTH - len(ext) - len(suffix)
+            trimmed = base[:max_base].rstrip(" .") if max_base > 0 else ""
+            if not trimmed:
+                trimmed = "song"[:max(1, max_base)]
+            candidate = f"{trimmed}{suffix}{ext}"
+            counter += 1
+        used_names.add(candidate.casefold())
+        return candidate
+
     def write_file(self, export=False, target_file=None):
         output_path = target_file if target_file else self.file
         output_path = self.validate_path(output_path, "Soundtrack file", extensions=(".soundtrack",))
@@ -674,6 +692,8 @@ class SoundtrackViewer(QMainWindow):
             return False
 
         rows = self.table.rowCount()
+        export_stem = os.path.splitext(os.path.basename(output_path))[0]
+        used_archive_names = set()
 
         out = {}
         for r in range(rows):
@@ -696,10 +716,10 @@ class SoundtrackViewer(QMainWindow):
             if export:
                 # convert source to relative path at "zip" if exporting
                 if source_path:
-                    row_data["zip"] = (
-                        f"soundtracks/{os.path.splitext(os.path.basename(output_path))[0]}/"
-                        f"{os.path.basename(source_path)}"
+                    archive_name = self.unique_archive_basename(
+                        os.path.basename(source_path), used_archive_names
                     )
+                    row_data["zip"] = f"soundtracks/{export_stem}/{archive_name}"
             
             if save:
                 out[list(self.defaults.keys())[r]] = row_data
@@ -887,6 +907,11 @@ class SoundtrackViewer(QMainWindow):
         replace_btn.setIcon(self.style().standardIcon(QStyle.SP_DialogOpenButton))
         replace_btn.clicked.connect(self.replace_song_from_source)
 
+        export_all_btn = QPushButton("Export All Custom Songs...")
+        export_all_btn.setStyleSheet("text-align: left;")
+        export_all_btn.setIcon(self.style().standardIcon(QStyle.SP_DriveFDIcon))
+        export_all_btn.clicked.connect(self.export_all_custom_songs)
+
         # Horizontal rule separator
         separator = QFrame()
         separator.setFrameShape(QFrame.HLine)
@@ -910,6 +935,7 @@ class SoundtrackViewer(QMainWindow):
         actions_layout.addWidget(move_down_btn)
         actions_layout.addWidget(insert_btn)
         actions_layout.addWidget(replace_btn)
+        actions_layout.addWidget(export_all_btn)
         actions_layout.addWidget(reset_btn)
         actions_layout.addWidget(clear_btn)
         actions_layout.addWidget(separator)
@@ -1047,6 +1073,30 @@ class SoundtrackViewer(QMainWindow):
         self.update_window_title()
         return True
         
+    def has_custom_songs(self):
+        rows = min(self.table.rowCount(), len(self.defaults))
+        keys = list(self.defaults.keys())
+        for r in range(rows):
+            default = self.defaults[keys[r]]["defaults"]
+            row_data = self.get_table_row(r)
+            if (row_data.get("source") or "").strip():
+                return True
+            for field, value in row_data["strings"].items():
+                normalized = normalize_ascii_text(value) if field in ("title", "album", "artist") else value
+                if normalized != default[field]:
+                    return True
+        return False
+
+    def export_all_custom_songs(self):
+        if not self.has_custom_songs():
+            QMessageBox.information(
+                self,
+                "No Custom Songs",
+                "There are no custom songs to export. Replace a song or edit its metadata first.",
+            )
+            return
+        self.export_file()
+
     def export_file(self):
         print("Export file action triggered")
 

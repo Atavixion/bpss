@@ -1216,13 +1216,21 @@ def export_files(settings, filename, export_path, set_progress=None):
         count = 0
         for s in st.keys():
             if set_progress: set_progress(int((step * count) + 10), f"Exporting \"{st[s]['strings']['title']}\"...")
-            raw_source = st[s].get("zip") or st[s].get("source")
+            raw_source = st[s].get("source") or st[s].get("zip")
             if raw_source:
                 try:
                     source_path = resolve_soundtrack_source(raw_source)
                 except ValueError as exc:
                     raise RuntimeError(f"Song \"{st[s]['strings']['title']}\": {exc}") from None
-                z.write(str(source_path), os.path.basename(str(source_path)))
+                if not os.path.isfile(source_path):
+                    raise RuntimeError(
+                        f"Song \"{st[s]['strings']['title']}\": source file not found: {source_path}"
+                    )
+                raw_archive = st[s].get("zip") or raw_source
+                archive_name = os.path.basename(str(raw_archive).replace("\\", "/"))
+                if not archive_name:
+                    archive_name = os.path.basename(str(source_path))
+                z.write(str(source_path), archive_name)
             count += 1
 
         if set_progress: set_progress(100, "Done!")

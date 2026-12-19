@@ -89,6 +89,7 @@ To replace a song with a local audio file or a YouTube/YouTube Music link, selec
 
 Title, Album, and Artist are automatically normalized to ASCII throughout editing, importing/replacing, saving, and exporting. The conversion uses Unicode normalization, typographic punctuation cleanup, transliteration for accents and non-Latin scripts, and strips any remaining non-ASCII characters.
 
+To export every customized song at once, open the Actions pane and click **Export All Custom Songs...**. BPSS writes all custom rows into one combined `.soundtrack` file and zips it with all referenced audio files; duplicate audio filenames are given unique names inside the archive so nothing overwrites another song.
 
 Cells with matching background colors are **synced**, which means they use the same string variable. To edit them separately, first **disambiguate** the cell by telling BPSS which instance of the string each cell is. You can disambiguate locked cells (not in the stream column) too, at the risk of crashing.
 
