@@ -5,6 +5,7 @@ import hashlib
 import zipfile
 import shutil
 import tempfile
+from pathlib import Path
 import mutagen
 
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QTableWidget, QHeaderView, QFrame, QVBoxLayout, QWidget, QHBoxLayout, QVBoxLayout,
@@ -418,15 +419,19 @@ class SoundtrackViewer(QMainWindow):
                     index_flag = False
 
                 # Get strings data (title, stream, album, artist)
-                strings = entry.get("strings", {})
-                title = strings.get("title", "")
-                album = strings.get("album", "")
-                artist = strings.get("artist", "")
-                stream = strings.get("stream", "")
+                default_strings = self.defaults[key]["defaults"]
+                strings = entry.get("strings")
+                if not isinstance(strings, dict) or not strings:
+                    strings = default_strings
+                title = strings.get("title", default_strings.get("title", ""))
+                album = strings.get("album", default_strings.get("album", ""))
+                artist = strings.get("artist", default_strings.get("artist", ""))
+                stream = strings.get("stream", default_strings.get("stream", ""))
                 source = str(entry.get("source") or "")
                 
                 # Get override data
-                overrides = entry.get("overrides", {})
+                overrides = entry.get("overrides") or {}
+                entry_ptrs = entry.get("ptrs") or {}
                 
                 # Create index item with proper numeric sorting
                 index_item = QTableWidgetItem()
@@ -450,7 +455,7 @@ class SoundtrackViewer(QMainWindow):
                                 self.table.setCellWidget(row_index, 4, LockedCellWidget(stream))
                                 self.table.setCellWidget(row_index, 5, file_browse_widget)
                             case 1: # no album (FRICTION)
-                                album_ptrs = entry.get("ptrs").get("album")
+                                album_ptrs = entry_ptrs.get("album") or []
                                 if len(album_ptrs) > 1:
                                     stock[album] = album_ptrs[1:]
                                     album_color = len(sync)
@@ -533,7 +538,7 @@ class SoundtrackViewer(QMainWindow):
 
                     case 1: # burnout soundtrack
                         # steal any duplicate strings
-                        artist_ptrs = entry.get("ptrs").get("artist")
+                        artist_ptrs = entry_ptrs.get("artist") or []
                         if len(artist_ptrs) > 1:
                             stock[artist] = artist_ptrs[1:]
                             sync[self.defaults[key]["defaults"]["artist"]] = [(row_index, 3)]
@@ -548,7 +553,7 @@ class SoundtrackViewer(QMainWindow):
                         else:
                             self.table.setItem(row_index, 3, QTableWidgetItem(artist))
                         
-                        album_ptrs = entry.get("ptrs").get("album")
+                        album_ptrs = entry_ptrs.get("album") or []
                         if len(album_ptrs) > 1:
                             stock[album] = album_ptrs[1:]
                             sync[self.defaults[key]["defaults"]["album"]] = [(row_index, 2)]
@@ -570,7 +575,7 @@ class SoundtrackViewer(QMainWindow):
                         self.table.setCellWidget(row_index, 5, file_browse_widget)  # Ensure source is never None 
                     case 2: # classical soundtrack
                         # steal any duplicate strings
-                        artist_ptrs = entry.get("ptrs").get("artist")
+                        artist_ptrs = entry_ptrs.get("artist") or []
                         if len(artist_ptrs) > 1:
                             stock[artist] = artist_ptrs[1:]
                             sync[self.defaults[key]["defaults"]["artist"]] = [(row_index, 3)]
@@ -585,7 +590,7 @@ class SoundtrackViewer(QMainWindow):
                         else:
                             self.table.setItem(row_index, 3, QTableWidgetItem(artist))
                         
-                        album_ptrs = entry.get("ptrs").get("album")
+                        album_ptrs = entry_ptrs.get("album") or []
                         if len(album_ptrs) > 1:
                             stock[album] = album_ptrs[1:]
                             sync[self.defaults[key]["defaults"]["album"]] = [(row_index, 2)]
@@ -653,6 +658,16 @@ class SoundtrackViewer(QMainWindow):
 
                 # Edit table
                 for (key, entry) in st.items():
+                    if not isinstance(entry, dict):
+                        continue
+                    strings = entry.get("strings")
+                    if not isinstance(strings, dict):
+                        continue
+                    if not (entry.get("zip") or entry.get("source")) and not any(
+                        str(strings.get(field) or "").strip()
+                        for field in ("title", "album", "artist", "stream")
+                    ):
+                        continue
                     row_index = list(self.defaults.keys()).index(key)
                     self.set_table_row(row_index, entry)
                     # Hack to handle zip source paths
@@ -950,6 +965,11 @@ class SoundtrackViewer(QMainWindow):
         export_all_btn.setIcon(self.style().standardIcon(QStyle.SP_DriveFDIcon))
         export_all_btn.clicked.connect(self.export_all_custom_songs)
 
+        restore_btn = QPushButton("Restore Downloaded Songs...")
+        restore_btn.setStyleSheet("text-align: left;")
+        restore_btn.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        restore_btn.clicked.connect(self.restore_downloaded_songs)
+
         # Horizontal rule separator
         separator = QFrame()
         separator.setFrameShape(QFrame.HLine)
@@ -974,6 +994,7 @@ class SoundtrackViewer(QMainWindow):
         actions_layout.addWidget(insert_btn)
         actions_layout.addWidget(replace_btn)
         actions_layout.addWidget(export_all_btn)
+        actions_layout.addWidget(restore_btn)
         actions_layout.addWidget(reset_btn)
         actions_layout.addWidget(clear_btn)
         actions_layout.addWidget(separator)
@@ -993,6 +1014,280 @@ class SoundtrackViewer(QMainWindow):
         self.changes = False
         self.update_window_title()
         self.update_toolbar()
+
+    def extract_soundtrack_zip(self, file_path):
+        self.progress = ProgressWidget("Opening...")
+        self.progress.show()
+        self.progress.set_progress(100, "Opening zip file...")
+        soundtracks_dir = Platform.soundtracks_dir()
+        zip_name = os.path.splitext(os.path.basename(file_path))[0]
+        final_dir = soundtracks_dir / zip_name
+        temp_dir = None
+
+        try:
+            with zipfile.ZipFile(file_path, "r") as z:
+                raw_members = [name for name in z.namelist() if not name.endswith("/")]
+                zip_entries = []
+                for member in raw_members:
+                    try:
+                        zip_entries.append(normalize_zip_member(member))
+                    except ValueError as exc:
+                        QMessageBox.critical(
+                            self,
+                            "Unsafe Zip Archive",
+                            f"Error: \"{os.path.basename(file_path)}\" contains an unsafe member.\n\n{exc}",
+                        )
+                        return None
+                candidates = [
+                    name for name in zip_entries
+                    if "/" not in name and name.lower().endswith(".soundtrack")
+                ]
+
+                if not candidates:
+                    QMessageBox.critical(self, "Unable to open zip file", f"Error: \"{os.path.basename(file_path)}\" does not contain a valid .soundtrack file.")
+                    print("Zip doesn't contain a .soundtrack file in root directory")
+                    return None
+
+                soundtrack_member = candidates[0]
+
+                Platform.ensure_dir(soundtracks_dir)
+                temp_dir = tempfile.mkdtemp(prefix=f".import_{zip_name}_", dir=str(soundtracks_dir))
+                z.extractall(temp_dir)
+
+            if os.path.isdir(final_dir):
+                shutil.rmtree(final_dir, ignore_errors=True)
+
+            os.replace(temp_dir, final_dir)
+            return str(final_dir / soundtrack_member)
+
+        except zipfile.BadZipFile:
+            if temp_dir and os.path.isdir(temp_dir):
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            QMessageBox.critical(self, "Unable to open zip file", f"Error: \"{os.path.basename(file_path)}\" is not a valid zip archive.")
+            return None
+        except Exception as e:
+            if temp_dir and os.path.isdir(temp_dir):
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            QMessageBox.critical(self, "Unable to open zip file", f"Error while reading \"{os.path.basename(file_path)}\": {e}")
+            return None
+        finally:
+            self.progress.close()
+
+    def _read_soundtrack_json(self, file_path, extract_zip=True):
+        if file_path.lower().endswith(".zip"):
+            if extract_zip:
+                soundtrack_path = self.extract_soundtrack_zip(file_path)
+                if not soundtrack_path:
+                    return None
+                with open(soundtrack_path, "r", encoding="utf-8") as file:
+                    return json.load(file)
+            with zipfile.ZipFile(file_path, "r") as archive:
+                candidates = [
+                    name for name in archive.namelist()
+                    if "/" not in name and name.lower().endswith(".soundtrack")
+                ]
+                if not candidates:
+                    return None
+                return json.loads(archive.read(candidates[0]).decode("utf-8"))
+        with open(file_path, "r", encoding="utf-8") as file:
+            return json.load(file)
+
+    def _restorable_entries(self, st):
+        keys = set(self.defaults.keys())
+        if not isinstance(st, dict):
+            return []
+        restorable = []
+        for key, entry in st.items():
+            if key not in keys or not isinstance(entry, dict):
+                continue
+            if not (entry.get("source") or entry.get("zip")):
+                continue
+            restorable.append((key, entry))
+        return restorable
+
+    def _find_backup_with_downloaded_songs(self, selected_path):
+        selected = Path(selected_path)
+        try:
+            selected = selected.resolve()
+        except OSError:
+            pass
+        candidates = []
+        direct_dirs = {selected.parent}
+        last_dir = self.get_last_dir()
+        if last_dir:
+            direct_dirs.add(Path(last_dir))
+        for directory in direct_dirs:
+            if directory.is_dir():
+                candidates.extend(directory.glob("*.soundtrack"))
+                candidates.extend(directory.glob("*.zip"))
+        for directory in (Platform.soundtracks_dir(), Platform.cache_dir() / "work"):
+            if directory.is_dir():
+                candidates.extend(directory.rglob("*.soundtrack"))
+
+        seen = set()
+        best = None
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                resolved = candidate
+            if resolved == selected or resolved in seen:
+                continue
+            seen.add(resolved)
+            try:
+                st = self._read_soundtrack_json(str(resolved), extract_zip=False)
+            except Exception:
+                continue
+            entries = self._restorable_entries(st)
+            if not entries:
+                continue
+            try:
+                mtime = resolved.stat().st_mtime
+            except OSError:
+                mtime = 0
+            score = (len(entries), mtime)
+            if best is None or score > best[0]:
+                best = (score, str(resolved), len(entries))
+        if best is None:
+            return None
+        return best[1], best[2]
+
+    def restore_downloaded_songs(self):
+        print("Restore downloaded songs action triggered")
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Restore Downloaded Songs",
+            self.get_last_dir(),
+            "Soundtrack or Zip Files (*.soundtrack *.zip)"
+        )
+        if not file_path:
+            return
+        file_path = self.validate_path(file_path, "Selected file", extensions=(".soundtrack", ".zip"))
+        if not file_path:
+            return
+        self.save_last_dir(file_path)
+
+        soundtrack_path = file_path
+        if file_path.lower().endswith(".zip"):
+            extracted = self.extract_soundtrack_zip(file_path)
+            if not extracted:
+                return
+            soundtrack_path = extracted
+
+        try:
+            st = self._read_soundtrack_json(soundtrack_path, extract_zip=False)
+            restorable = self._restorable_entries(st)
+        except FileNotFoundError:
+            QMessageBox.critical(self, "Restore Error", f"Soundtrack file not found.\n\nPath:\n{soundtrack_path}")
+            return
+        except json.JSONDecodeError:
+            QMessageBox.critical(self, "Restore Error", f"Invalid JSON in soundtrack file.\n\nPath:\n{soundtrack_path}")
+            return
+        except Exception as e:
+            QMessageBox.critical(self, "Restore Error", f"Could not read soundtrack file:\n\n{e}")
+            return
+
+        if not restorable:
+            backup = self._find_backup_with_downloaded_songs(file_path)
+            if backup is None:
+                QMessageBox.information(
+                    self,
+                    "No Downloaded Songs",
+                    "No downloaded song entries (entries with a saved source path) were found in:\n\n"
+                    f"{file_path}\n\n"
+                    "Select the custom soundtrack or zip that contains your downloaded songs.",
+                )
+                return
+            backup_path, backup_count = backup
+            file_path = backup_path
+            if file_path.lower().endswith(".zip"):
+                extracted = self.extract_soundtrack_zip(file_path)
+                if not extracted:
+                    return
+                soundtrack_path = extracted
+            else:
+                soundtrack_path = file_path
+            try:
+                st = self._read_soundtrack_json(soundtrack_path, extract_zip=False)
+                restorable = self._restorable_entries(st)
+            except Exception as e:
+                QMessageBox.critical(self, "Restore Error", f"Could not read backup soundtrack:\n\n{e}")
+                return
+            if not restorable:
+                QMessageBox.information(
+                    self,
+                    "No Downloaded Songs",
+                    f"No downloaded song entries were found in the selected file or nearby backups.",
+                )
+                return
+
+        if not self.confirm_action(
+            "Restore Downloaded Songs",
+            f"Reset all songs to defaults and restore {len(restorable)} downloaded song(s) from \"{os.path.basename(file_path)}\"?\n\nThis will not apply changes to the game yet.",
+        ):
+            return
+
+        keys = list(self.defaults.keys())
+        self.table.setUpdatesEnabled(False)
+        try:
+            for row_index, key in enumerate(keys):
+                if row_index >= self.table.rowCount():
+                    break
+                default = self.defaults[key]["defaults"]
+                self.set_table_row(
+                    row_index,
+                    {
+                        "strings": {
+                            "title": default.get("title", ""),
+                            "album": default.get("album", ""),
+                            "artist": default.get("artist", ""),
+                            "stream": default.get("stream", ""),
+                        },
+                        "source": "",
+                    },
+                )
+
+            restored = 0
+            for key, entry in restorable:
+                row_index = keys.index(key)
+                default_strings = self.defaults[key]["defaults"]
+                entry_strings = entry.get("strings") if isinstance(entry.get("strings"), dict) else {}
+                title = entry_strings.get("title", default_strings.get("title", ""))
+                album = entry_strings.get("album", default_strings.get("album", ""))
+                artist = entry_strings.get("artist", default_strings.get("artist", ""))
+                if not any(str(value or "").strip() for value in (title, album, artist)):
+                    title = default_strings.get("title", "")
+                    album = default_strings.get("album", "")
+                    artist = default_strings.get("artist", "")
+                row_data = {
+                    "strings": {
+                        "title": title,
+                        "album": album,
+                        "artist": artist,
+                        "stream": default_strings.get("stream", ""),
+                    },
+                    "source": entry.get("source") or "",
+                }
+                self.set_table_row(row_index, row_data)
+                raw_source = entry.get("zip") or entry.get("source")
+                try:
+                    source_path = str(resolve_soundtrack_source(raw_source))
+                except ValueError:
+                    source_path = str(raw_source).replace("\\", "/")
+                self.table.cellWidget(row_index, 5).setText(source_path)
+                restored += 1
+        finally:
+            self.table.setUpdatesEnabled(True)
+
+        self.file = None
+        self.changes = True
+        self.update_window_title()
+        self.update_toolbar()
+        QMessageBox.information(
+            self,
+            "Downloaded Songs Restored",
+            f"Restored {restored} downloaded song(s) and reset all other songs to defaults.\n\nReview the table, save the soundtrack, and press Apply to write the changes to the game.",
+        )
         
     def open_file(self):
         print("Load file action triggered")
@@ -1013,64 +1308,10 @@ class SoundtrackViewer(QMainWindow):
         self.save_last_dir(file_path)
 
         if file_path.lower().endswith(".zip"):
-            self.progress = ProgressWidget("Opening...")
-            self.progress.show()
-            self.progress.set_progress(100, "Opening zip file...")
-            soundtracks_dir = Platform.soundtracks_dir()
-            zip_name = os.path.splitext(os.path.basename(file_path))[0]
-            final_dir = soundtracks_dir / zip_name
-            temp_dir = None
-            soundtrack_member = None
-
-            try:
-                with zipfile.ZipFile(file_path, "r") as z:
-                    raw_members = [name for name in z.namelist() if not name.endswith("/")]
-                    zip_entries = []
-                    for member in raw_members:
-                        try:
-                            zip_entries.append(normalize_zip_member(member))
-                        except ValueError as exc:
-                            QMessageBox.critical(
-                                self,
-                                "Unsafe Zip Archive",
-                                f"Error: \"{os.path.basename(file_path)}\" contains an unsafe member.\n\n{exc}",
-                            )
-                            return
-                    candidates = [
-                        name for name in zip_entries
-                        if "/" not in name and name.lower().endswith(".soundtrack")
-                    ]
-
-                    if not candidates:
-                        QMessageBox.critical(self, "Unable to open zip file", f"Error: \"{os.path.basename(file_path)}\" does not contain a valid .soundtrack file.")
-                        print("Zip doesn't contain a .soundtrack file in root directory")
-                        return
-
-                    soundtrack_member = candidates[0]
-
-                    Platform.ensure_dir(soundtracks_dir)
-                    temp_dir = tempfile.mkdtemp(prefix=f".import_{zip_name}_", dir=str(soundtracks_dir))
-                    z.extractall(temp_dir)
-
-                if os.path.isdir(final_dir):
-                    shutil.rmtree(final_dir, ignore_errors=True)
-
-                os.replace(temp_dir, final_dir)
-                self.file = str(final_dir / soundtrack_member)
-
-            except zipfile.BadZipFile:
-                if temp_dir and os.path.isdir(temp_dir):
-                    shutil.rmtree(temp_dir, ignore_errors=True)
-                QMessageBox.critical(self, "Unable to open zip file", f"Error: \"{os.path.basename(file_path)}\" is not a valid zip archive.")
+            soundtrack_path = self.extract_soundtrack_zip(file_path)
+            if not soundtrack_path:
                 return
-            except Exception as e:
-                if temp_dir and os.path.isdir(temp_dir):
-                    shutil.rmtree(temp_dir, ignore_errors=True)
-                QMessageBox.critical(self, "Unable to open zip file", f"Error while reading \"{os.path.basename(file_path)}\": {e}")
-                return
-            finally:
-                self.progress.close()
-
+            self.file = soundtrack_path
         else:
             self.file = file_path
 

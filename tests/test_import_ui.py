@@ -348,6 +348,261 @@ class ImportSongUITests(unittest.TestCase):
                 finally:
                     self._close_window(window)
 
+    def test_empty_pointer_cache_rows_fall_back_to_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            pointer_file = next((base / "data").glob("*.json"))
+            ptrs = json.loads(pointer_file.read_text(encoding="utf-8"))
+            for key in keys:
+                ptrs[key] = {}
+            pointer_file.write_text(json.dumps(ptrs), encoding="utf-8")
+
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    for row_index, key in enumerate(keys):
+                        default = defaults[key]["defaults"]
+                        self.assertEqual(window.table.item(row_index, 1).text(), default["title"])
+                        self.assertEqual(window.table.item(row_index, 2).text(), default["album"])
+                        self.assertEqual(window.table.item(row_index, 3).text(), default["artist"])
+                        self.assertEqual(window.get_cell_text(row_index, 4), default["stream"])
+                        self.assertEqual(window.table.cellWidget(row_index, 5).text(), "")
+                    self.assertFalse(window.has_custom_songs())
+                    output = base / "blank.soundtrack"
+                    self.assertTrue(window.write_file(target_file=str(output)))
+                    self.assertEqual(json.loads(output.read_text(encoding="utf-8")), {})
+                finally:
+                    self._close_window(window)
+
+    def test_restore_downloaded_songs_ignores_non_source_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            imported = base / "data" / "imports" / "song.wav"
+            imported.parent.mkdir(parents=True, exist_ok=True)
+            imported.write_bytes(b"audio")
+            backup = base / "Restore.soundtrack"
+            backup.write_text(
+                json.dumps(
+                    {
+                        keys[0]: {
+                            "strings": {
+                                "title": "Restore Title",
+                                "album": "Restore Album",
+                                "artist": "Restore Artist",
+                                "stream": "WrongStream",
+                            },
+                            "source": str(imported),
+                        },
+                        keys[1]: {
+                            "strings": {
+                                "title": "Should Not Be Loaded",
+                                "album": "",
+                                "artist": "",
+                                "stream": "",
+                            },
+                            "source": "",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    window.changes = False
+                    with mock.patch.object(
+                        BPSS.QFileDialog,
+                        "getOpenFileName",
+                        return_value=(str(backup), "Soundtrack Files (*.soundtrack)"),
+                    ), mock.patch.object(window, "confirm_action", return_value=True), mock.patch.object(
+                        BPSS.QMessageBox, "information"
+                    ) as info:
+                        window.restore_downloaded_songs()
+
+                    self.assertTrue(info.called)
+                    self.assertEqual(window.table.item(0, 1).text(), "Restore Title")
+                    self.assertEqual(window.table.item(0, 2).text(), "Restore Album")
+                    self.assertEqual(window.table.item(0, 3).text(), "Restore Artist")
+                    self.assertEqual(window.table.cellWidget(0, 5).text(), str(imported))
+                    self.assertEqual(
+                        window.get_cell_text(0, 4),
+                        defaults[keys[0]]["defaults"]["stream"],
+                    )
+                    self.assertEqual(
+                        window.table.item(1, 1).text(),
+                        defaults[keys[1]]["defaults"]["title"],
+                    )
+                    self.assertEqual(window.table.cellWidget(1, 5).text(), "")
+                    self.assertIsNone(window.file)
+                    self.assertTrue(window.changes)
+
+                    output = base / "restored.soundtrack"
+                    self.assertTrue(window.write_file(target_file=str(output)))
+                    saved = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(set(saved), {keys[0]})
+                finally:
+                    self._close_window(window)
+
+    def test_restore_downloaded_songs_from_zip(self):
+        class DummyProgress:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def show(self):
+                pass
+
+            def set_progress(self, *args):
+                pass
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            zip_path = base / "RestoreMix.zip"
+            manifest = {
+                keys[0]: {
+                    "strings": {
+                        "title": "Zip Title",
+                        "album": "Zip Album",
+                        "artist": "Zip Artist",
+                        "stream": "WrongStream",
+                    },
+                    "source": "/old/path/song.wav",
+                    "zip": "soundtracks/RestoreMix/song.wav",
+                },
+                keys[1]: {
+                    "strings": {
+                        "title": "Cannot Overwrite",
+                        "album": "Bad",
+                        "artist": "Bad",
+                        "stream": "Bad",
+                    },
+                    "source": "",
+                },
+            }
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                archive.writestr("RestoreMix.soundtrack", json.dumps(manifest))
+                archive.writestr("song.wav", b"audio")
+
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    window.changes = False
+                    with mock.patch.object(
+                        BPSS.QFileDialog,
+                        "getOpenFileName",
+                        return_value=(str(zip_path), "Zip Files (*.zip)"),
+                    ), mock.patch.object(BPSS, "ProgressWidget", DummyProgress), mock.patch.object(
+                        window, "confirm_action", return_value=True
+                    ), mock.patch.object(BPSS.QMessageBox, "information"):
+                        window.restore_downloaded_songs()
+
+                    expected_source = base / "data" / "soundtracks" / "RestoreMix" / "song.wav"
+                    self.assertEqual(window.table.item(0, 1).text(), "Zip Title")
+                    self.assertEqual(window.table.item(0, 2).text(), "Zip Album")
+                    self.assertEqual(window.table.item(0, 3).text(), "Zip Artist")
+                    self.assertEqual(window.table.cellWidget(0, 5).text(), str(expected_source))
+                    self.assertTrue(expected_source.is_file())
+                    self.assertEqual(
+                        window.table.item(1, 1).text(),
+                        defaults[keys[1]]["defaults"]["title"],
+                    )
+                    self.assertEqual(window.table.cellWidget(1, 5).text(), "")
+                finally:
+                    self._close_window(window)
+
+    def test_load_file_skips_blank_entries_without_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            backup = base / "Blank.soundtrack"
+            backup.write_text(
+                json.dumps(
+                    {
+                        keys[1]: {
+                            "strings": {
+                                "title": "",
+                                "album": "",
+                                "artist": "",
+                                "stream": "",
+                            },
+                            "source": "",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    window.changes = False
+                    with mock.patch.object(
+                        BPSS.QFileDialog,
+                        "getOpenFileName",
+                        return_value=(str(backup), "Soundtrack Files (*.soundtrack)"),
+                    ):
+                        window.open_file()
+                    self.assertEqual(
+                        window.table.item(1, 1).text(),
+                        defaults[keys[1]]["defaults"]["title"],
+                    )
+                    self.assertEqual(
+                        window.get_cell_text(1, 4),
+                        defaults[keys[1]]["defaults"]["stream"],
+                    )
+                finally:
+                    self._close_window(window)
+
+    def test_restore_falls_back_to_nearby_soundtrack_with_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            imported = base / "data" / "imports" / "recovered.wav"
+            imported.parent.mkdir(parents=True, exist_ok=True)
+            imported.write_bytes(b"audio")
+            selected = base / "Default.soundtrack"
+            selected.write_text("{}", encoding="utf-8")
+            backup = base / "Custom Content.soundtrack"
+            backup.write_text(
+                json.dumps(
+                    {
+                        keys[0]: {
+                            "strings": {
+                                "title": "Recovered Title",
+                                "album": "Recovered Album",
+                                "artist": "Recovered Artist",
+                                "stream": defaults[keys[0]]["defaults"]["stream"],
+                            },
+                            "source": str(imported),
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    window.changes = False
+                    with mock.patch.object(
+                        BPSS.QFileDialog,
+                        "getOpenFileName",
+                        return_value=(str(selected), "Soundtrack Files (*.soundtrack)"),
+                    ), mock.patch.object(window, "confirm_action", return_value=True) as confirm, mock.patch.object(
+                        BPSS.QMessageBox, "information"
+                    ) as info:
+                        window.restore_downloaded_songs()
+
+                    self.assertTrue(confirm.called)
+                    self.assertTrue(info.called)
+                    self.assertEqual(window.table.item(0, 1).text(), "Recovered Title")
+                    self.assertEqual(window.table.cellWidget(0, 5).text(), str(imported))
+                finally:
+                    self._close_window(window)
+
 
 if __name__ == "__main__":
     unittest.main()

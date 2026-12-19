@@ -91,6 +91,8 @@ Title, Album, and Artist are automatically normalized to ASCII throughout editin
 
 To export every customized song at once, open the Actions pane and click **Export All Custom Songs...**. BPSS writes all custom rows into one combined `.soundtrack` file and zips it with all referenced audio files; duplicate audio filenames are given unique names inside the archive so nothing overwrites another song.
 
+If songs were reset to defaults and you need to recover downloaded replacements from a saved `.soundtrack` or `.zip`, open the Actions pane and click **Restore Downloaded Songs...**. BPSS resets the table to defaults, restores only entries that have a custom source file from the selected archive, and leaves non-downloaded songs at their defaults instead of overwriting them with blank entries.
+
 Cells with matching background colors are **synced**, which means they use the same string variable. To edit them separately, first **disambiguate** the cell by telling BPSS which instance of the string each cell is. You can disambiguate locked cells (not in the stream column) too, at the risk of crashing.
 
 ## How to build
