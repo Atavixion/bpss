@@ -12,6 +12,8 @@ from unittest import mock
 if "QT_QPA_PLATFORM" not in os.environ:
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+from PyQt5.QtCore import Qt
+from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog
 from mutagen.id3 import TALB, TIT2, TPE1
 from mutagen.wave import WAVE
@@ -306,6 +308,21 @@ class ImportSongUITests(unittest.TestCase):
                 finally:
                     self._close_window(window)
 
+    def test_table_clipboard_paste_updates_selected_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env, defaults, keys = self._make_window_env(base, 2)
+            with mock.patch.dict(os.environ, env, clear=False):
+                window = BPSS.SoundtrackViewer()
+                try:
+                    window.changes = False
+                    window.table.setCurrentCell(1, 1)
+                    self.app.clipboard().setText("Björk – “Jóga”…\n")
+                    QTest.keyClick(window.table, Qt.Key_V, Qt.ControlModifier)
+                    self.assertEqual(window.table.item(1, 1).text(), 'Bjork - "Joga"...')
+                    self.assertTrue(window.changes)
+                finally:
+                    self._close_window(window)
 
 
 if __name__ == "__main__":

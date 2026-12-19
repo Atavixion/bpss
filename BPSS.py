@@ -16,6 +16,7 @@ from dialogs.Disambiguate import DisambiguateDialog
 from dialogs.Settings import SettingsDialog
 from dialogs.About import AboutDialog
 from dialogs.ImportSong import ImportSongDialog, SongMetadataDialog
+from Clipboard import clipboard_text, install_clipboard_paste_filter
 
 from widgets.LockedCell import LockedCellWidget
 from widgets.FileBrowseCell import FileBrowseCellWidget
@@ -32,6 +33,7 @@ BLANK_ROW = {'strings': {'title': '', 'album': '', 'artist': '', 'stream': ''}, 
 class SoundtrackViewer(QMainWindow):
     def __init__(self):
         super().__init__()
+        install_clipboard_paste_filter()
         self.setWindowTitle("Burnout Paradise Soundtrack Switcher")
         self.setWindowIcon(QIcon(resource_path("media/bpss.png")))
         # Get screen geometry
@@ -314,6 +316,7 @@ class SoundtrackViewer(QMainWindow):
 
     def create_table(self):
         self.table = QTableWidget()
+        self.table.installEventFilter(self)
         self.table.setColumnCount(6)
         self.table.setHorizontalHeaderLabels(["#", "Title", "Album", "Artist", "Stream", "Source"])
         
@@ -813,6 +816,40 @@ class SoundtrackViewer(QMainWindow):
     def handle_source_changed(self, _text):
         self.changes = True
         self.update_window_title()
+
+    def eventFilter(self, obj, event):
+        if getattr(self, "table", None) is obj and event.type() == QEvent.KeyPress:
+            if event.matches(QKeySequence.Paste) and self.paste_into_current_cell():
+                event.accept()
+                return True
+        return super().eventFilter(obj, event)
+
+    def paste_into_current_cell(self):
+        row = self.table.currentRow()
+        col = self.table.currentColumn()
+        if row < 0 or col < 0:
+            return False
+        text = clipboard_text()
+        if not text:
+            return False
+        if col in (1, 2, 3):
+            item = self.table.item(row, col)
+            if item is None or not (item.flags() & Qt.ItemIsEditable):
+                return False
+            if item.text() != text:
+                item.setText(text)
+            return True
+        if col == 5:
+            widget = self.table.cellWidget(row, 5)
+            if widget is None:
+                return False
+            value = text.strip()
+            if widget.text() != value:
+                widget.setText(value)
+                if hasattr(widget, "textChanged"):
+                    widget.textChanged.emit(value)
+            return True
+        return False
 
     def handle_selection_changed(self):
         selected = self.table.selectedIndexes()
@@ -1821,6 +1858,7 @@ class SoundtrackViewer(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    install_clipboard_paste_filter()
     viewer = SoundtrackViewer()
     viewer.show()
     sys.exit(app.exec_())
